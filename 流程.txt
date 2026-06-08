@@ -1,0 +1,18 @@
+数据库连接信息：
+主机：127.0.0.1
+端口：3306
+用户：root
+密码：123456
+数据库：km_admin
+
+以后开机后一般按这个顺序：
+1. 双击 D:\kjkm\start-mysql.bat
+2. 双击 D:\kjkm\start-backend.bat
+3. 双击 D:\kjkm\start-frontend.bat
+4. 要看数据库就双击 D:\kjkm\open-db-tool.bat
+
+后台地址：
+http://localhost:5173/#/login
+
+后端地址：
+http://localhost:3001
