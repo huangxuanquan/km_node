@@ -89,6 +89,14 @@ export async function ensureDatabase() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS deploy_checks (
+      id VARCHAR(32) PRIMARY KEY,
+      title VARCHAR(100) NOT NULL DEFAULT '',
+      created_at DATETIME NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
   await ensureDefaultAdmin();
 }
 
