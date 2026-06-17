@@ -3,6 +3,7 @@ import cors from 'cors';
 import authRoutes from './routes/auth.js';
 import licenseRoutes from './routes/licenses.js';
 import appLicenseRoutes from './routes/appLicense.js';
+import weiyanCompatRoutes from './routes/weiyanCompat.js';
 
 const app = express();
 
@@ -16,6 +17,7 @@ app.get('/api/health', (req, res) => {
 app.use('/api/admin', authRoutes);
 app.use('/api/admin/licenses', licenseRoutes);
 app.use('/api/app/license', appLicenseRoutes);
+app.use('/api', weiyanCompatRoutes);
 
 app.use((req, res) => {
   res.status(404).json({ success: false, message: '接口不存在' });
