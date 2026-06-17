@@ -11,8 +11,94 @@ function md5(value) {
   return crypto.createHash('md5').update(String(value)).digest('hex');
 }
 
-function getInput(req) {
+function rc4Buffer(input, key) {
+  const data = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
+  const secret = Buffer.from(String(key || ''), 'utf8');
+
+  if (!secret.length) {
+    return Buffer.from(data);
+  }
+
+  const s = Array.from({ length: 256 }, (_, index) => index);
+  let j = 0;
+
+  for (let i = 0; i < 256; i += 1) {
+    j = (j + s[i] + secret[i % secret.length]) & 0xff;
+    [s[i], s[j]] = [s[j], s[i]];
+  }
+
+  const out = Buffer.alloc(data.length);
+  let i = 0;
+  j = 0;
+
+  for (let n = 0; n < data.length; n += 1) {
+    i = (i + 1) & 0xff;
+    j = (j + s[i]) & 0xff;
+    [s[i], s[j]] = [s[j], s[i]];
+    out[n] = data[n] ^ s[(s[i] + s[j]) & 0xff];
+  }
+
+  return out;
+}
+
+function isHex(value) {
+  const text = String(value || '');
+  return text.length > 0 && text.length % 2 === 0 && /^[0-9a-f]+$/i.test(text);
+}
+
+function parsePayloadText(text) {
+  const value = String(text || '').trim();
+  if (!value) return {};
+
+  try {
+    const parsed = JSON.parse(value);
+    if (parsed && typeof parsed === 'object') return parsed;
+  } catch {
+    // Some clients send encrypted query-string payloads instead of JSON.
+  }
+
+  const params = new URLSearchParams(value.startsWith('?') ? value.slice(1) : value);
+  const output = {};
+  for (const [key, paramValue] of params.entries()) {
+    output[key] = paramValue;
+  }
+  return output;
+}
+
+function decodeEncryptedInput(input) {
+  if (!isHex(input.data)) return {};
+
+  const candidates = [
+    input.value,
+    input.key,
+    input.app,
+    input.sign,
+    input.kami,
+    '82636'
+  ].filter((item) => item !== undefined && item !== null && String(item) !== '');
+
+  for (const key of candidates) {
+    try {
+      const decoded = rc4Buffer(Buffer.from(String(input.data), 'hex'), key).toString('utf8');
+      const parsed = parsePayloadText(decoded);
+      if (Object.keys(parsed).length) {
+        return parsed;
+      }
+    } catch {
+      // Keep trying likely protocol keys.
+    }
+  }
+
+  return {};
+}
+
+function getRawInput(req) {
   return req.method === 'GET' ? req.query : { ...req.query, ...(req.body || {}) };
+}
+
+function getInput(req) {
+  const input = getRawInput(req);
+  return { ...input, ...decodeEncryptedInput(input) };
 }
 
 function getDeviceId(input, req) {
@@ -27,12 +113,31 @@ function getDeviceId(input, req) {
   ).trim();
 }
 
-function sendWeiyan(res, payload, status = 200) {
-  return res.status(status).json({
+function shouldEncryptResponse(req, input) {
+  return Boolean(input.data || input.value || req.query.encrypt === '1');
+}
+
+function getResponseKey(input) {
+  return String(input.value || input.key || input.app || input.sign || '82636');
+}
+
+function buildBody(payload) {
+  return {
     ...payload,
     time: Math.floor(Date.now() / 1000),
     check: md5(`${payload.code}${JSON.stringify(payload.msg || '')}`)
-  });
+  };
+}
+
+function sendWeiyan(req, res, input, payload, status = 200) {
+  const body = buildBody(payload);
+
+  if (shouldEncryptResponse(req, input)) {
+    const encrypted = rc4Buffer(JSON.stringify(body), getResponseKey(input)).toString('hex');
+    return res.status(200).type('text/plain; charset=utf-8').send(encrypted);
+  }
+
+  return res.status(status).json(body);
 }
 
 async function handleKmlogon(req, res) {
@@ -41,7 +146,7 @@ async function handleKmlogon(req, res) {
   const deviceId = getDeviceId(input, req);
 
   if (!keyCode || !deviceId) {
-    return sendWeiyan(res, { code: 400, msg: '请输入卡密和设备码' }, 400);
+    return sendWeiyan(req, res, input, { code: 400, msg: 'missing key or device' }, 400);
   }
 
   const db = getPool();
@@ -55,25 +160,25 @@ async function handleKmlogon(req, res) {
   };
 
   if (!row) {
-    await appendLog({ ...baseLog, action: 'weiyan_login_fail', message: '卡密不存在' });
-    return sendWeiyan(res, { code: 404, msg: '卡密不存在' }, 403);
+    await appendLog({ ...baseLog, action: 'weiyan_login_fail', message: 'key not found' });
+    return sendWeiyan(req, res, input, { code: 404, msg: 'key not found' }, 403);
   }
 
   const license = mapLicense(row);
 
   if (license.status === 'disabled') {
-    await appendLog({ ...baseLog, licenseId: license.id, action: 'weiyan_login_fail', message: '卡密已禁用' });
-    return sendWeiyan(res, { code: 403, msg: '卡密已禁用' }, 403);
+    await appendLog({ ...baseLog, licenseId: license.id, action: 'weiyan_login_fail', message: 'key disabled' });
+    return sendWeiyan(req, res, input, { code: 403, msg: 'key disabled' }, 403);
   }
 
   if (license.expiresAt && dayjs().isAfter(dayjs(license.expiresAt))) {
-    await appendLog({ ...baseLog, licenseId: license.id, action: 'weiyan_login_fail', message: '卡密已过期' });
-    return sendWeiyan(res, { code: 410, msg: '卡密已过期' }, 403);
+    await appendLog({ ...baseLog, licenseId: license.id, action: 'weiyan_login_fail', message: 'key expired' });
+    return sendWeiyan(req, res, input, { code: 410, msg: 'key expired' }, 403);
   }
 
   if (license.boundDeviceId && license.boundDeviceId !== deviceId) {
-    await appendLog({ ...baseLog, licenseId: license.id, action: 'weiyan_login_fail', message: '该卡密已绑定其他设备' });
-    return sendWeiyan(res, { code: 409, msg: '该卡密已绑定其他设备' }, 403);
+    await appendLog({ ...baseLog, licenseId: license.id, action: 'weiyan_login_fail', message: 'device mismatch' });
+    return sendWeiyan(req, res, input, { code: 409, msg: 'device mismatch' }, 403);
   }
 
   if (!license.boundDeviceId) {
@@ -90,31 +195,37 @@ async function handleKmlogon(req, res) {
   }
 
   const output = publicLicense(license);
-  const vip = output.expiresAt ? String(Math.floor(dayjs(output.expiresAt).valueOf() / 1000)) : '4102444800';
+  const expiresAtMs = output.expiresAt ? dayjs(output.expiresAt).valueOf() : 0;
+  const vip = expiresAtMs ? String(Math.floor(expiresAtMs / 1000)) : '4102444800';
+  const data = {
+    kami: keyCode,
+    key: keyCode,
+    card: keyCode,
+    vip,
+    dqTime: expiresAtMs,
+    expiresAt: output.expiresAt,
+    expires_at: output.expiresAt,
+    expireTime: Number(vip),
+    expire_time: Number(vip),
+    isPermanent: output.isPermanent,
+    boundDeviceId: output.boundDeviceId
+  };
 
   await appendLog({
     ...baseLog,
     licenseId: license.id,
     action: 'weiyan_login_success',
-    message: `微验兼容登录成功 app=${input.app || ''}`.trim()
+    message: `weiyan login success app=${input.app || ''}`.trim()
   });
 
-  return sendWeiyan(res, {
+  return sendWeiyan(req, res, input, {
     code: 200,
-    msg: {
-      kami: keyCode,
-      vip,
-      dqTime: dayjs(output.expiresAt).valueOf(),
-      expiresAt: output.expiresAt
-    },
+    status: 200,
     success: true,
     ok: true,
-    data: {
-      kami: keyCode,
-      vip,
-      dqTime: dayjs(output.expiresAt).valueOf(),
-      expiresAt: output.expiresAt
-    }
+    msg: data,
+    message: 'login success',
+    data
   });
 }
 
@@ -124,9 +235,9 @@ router.all('/', async (req, res, next) => {
     const action = String(input.id || input.api || '').toLowerCase();
 
     if (action === 'kmlogon') return handleKmlogon(req, res);
-    if (action === 'notice') return sendWeiyan(res, { code: 200, msg: '' });
+    if (action === 'notice') return sendWeiyan(req, res, input, { code: 200, msg: '' });
 
-    return sendWeiyan(res, { code: 404, msg: '接口不存在' }, 404);
+    return sendWeiyan(req, res, input, { code: 404, msg: 'api not found' }, 404);
   } catch (error) {
     next(error);
   }
