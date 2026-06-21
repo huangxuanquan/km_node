@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import crypto from 'crypto';
 import dayjs from 'dayjs';
-import { getPool, mapLicense, toMysqlDate } from '../db.js';
 import { normalizeKeyCode, publicLicense } from '../utils/license.js';
+import { activateLicenseForDevice } from '../utils/activateLicense.js';
 import { appendLog } from '../utils/log.js';
 
 const router = Router();
@@ -149,9 +149,6 @@ async function handleKmlogon(req, res) {
     return sendWeiyan(req, res, input, { code: 400, msg: 'missing key or device' }, 400);
   }
 
-  const db = getPool();
-  const [rows] = await db.query('SELECT * FROM license_keys WHERE key_code = ? AND deleted_at IS NULL LIMIT 1', [keyCode]);
-  const row = rows[0];
   const baseLog = {
     keyCode,
     deviceId,
@@ -159,39 +156,28 @@ async function handleKmlogon(req, res) {
     userAgent: req.headers['user-agent'] || ''
   };
 
-  if (!row) {
+  const activation = await activateLicenseForDevice(keyCode, deviceId);
+
+  if (activation.error === 'NOT_FOUND') {
     await appendLog({ ...baseLog, action: 'weiyan_login_fail', message: 'key not found' });
     return sendWeiyan(req, res, input, { code: 404, msg: 'key not found' }, 403);
   }
 
-  const license = mapLicense(row);
+  const license = activation.license;
 
-  if (license.status === 'disabled') {
+  if (activation.error === 'DISABLED') {
     await appendLog({ ...baseLog, licenseId: license.id, action: 'weiyan_login_fail', message: 'key disabled' });
     return sendWeiyan(req, res, input, { code: 403, msg: 'key disabled' }, 403);
   }
 
-  if (license.expiresAt && dayjs().isAfter(dayjs(license.expiresAt))) {
+  if (activation.error === 'EXPIRED') {
     await appendLog({ ...baseLog, licenseId: license.id, action: 'weiyan_login_fail', message: 'key expired' });
     return sendWeiyan(req, res, input, { code: 410, msg: 'key expired' }, 403);
   }
 
-  if (license.boundDeviceId && license.boundDeviceId !== deviceId) {
+  if (activation.error === 'DEVICE_MISMATCH') {
     await appendLog({ ...baseLog, licenseId: license.id, action: 'weiyan_login_fail', message: 'device mismatch' });
     return sendWeiyan(req, res, input, { code: 409, msg: 'device mismatch' }, 403);
-  }
-
-  if (!license.boundDeviceId) {
-    const now = toMysqlDate(new Date());
-    await db.query('UPDATE license_keys SET bound_device_id = ?, bound_at = ?, updated_at = ? WHERE id = ?', [
-      deviceId,
-      now,
-      now,
-      license.id
-    ]);
-    license.boundDeviceId = deviceId;
-    license.boundAt = new Date().toISOString();
-    license.updatedAt = license.boundAt;
   }
 
   const output = publicLicense(license);

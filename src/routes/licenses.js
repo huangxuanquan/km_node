@@ -43,11 +43,13 @@ router.get('/', async (req, res) => {
 
   if (status) {
     if (status === 'expired') {
-      where.push('deleted_at IS NULL AND status <> "disabled" AND expires_at < NOW()');
+      where.push('deleted_at IS NULL AND status <> "disabled" AND bound_at IS NOT NULL AND expires_at < NOW()');
     } else if (status === 'bound') {
       where.push('deleted_at IS NULL AND status <> "disabled" AND expires_at >= NOW() AND bound_device_id <> ""');
     } else if (status === 'unused') {
-      where.push('deleted_at IS NULL AND status <> "disabled" AND expires_at >= NOW() AND bound_device_id = ""');
+      where.push(
+        'deleted_at IS NULL AND status <> "disabled" AND (expires_at IS NULL OR expires_at >= NOW()) AND bound_device_id = ""'
+      );
     } else if (status === 'disabled') {
       where.push('status = "disabled"');
     }
@@ -119,8 +121,6 @@ router.post('/', async (req, res) => {
   const durationSeconds = getDurationSeconds(durationType, customSeconds);
   const now = new Date();
   const nowSql = toMysqlDate(now);
-  const expiresAt = computeExpiresAt(now, durationSeconds);
-  const expiresAtSql = toMysqlDate(expiresAt);
   const result = [];
 
   const conn = await db.getConnection();
@@ -140,15 +140,13 @@ router.post('/', async (req, res) => {
       await conn.query(
         `INSERT INTO license_keys
           (id, key_code, status, duration_type, duration_seconds, starts_at, expires_at, bound_device_id, bound_at, note, deleted_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, '', NULL, ?, NULL, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, NULL, NULL, '', NULL, ?, NULL, ?, ?)`,
         [
           id,
           code,
           status === 'disabled' ? 'disabled' : 'enabled',
           durationType,
           durationSeconds,
-          nowSql,
-          expiresAtSql,
           String(note || ''),
           nowSql,
           nowSql
@@ -162,8 +160,8 @@ router.post('/', async (req, res) => {
           status: status === 'disabled' ? 'disabled' : 'enabled',
           durationType,
           durationSeconds,
-          startsAt: now.toISOString(),
-          expiresAt,
+          startsAt: '',
+          expiresAt: '',
           boundDeviceId: '',
           boundAt: '',
           note: String(note || ''),
@@ -203,8 +201,12 @@ router.put('/:id', async (req, res) => {
 
   if (durationType) {
     const durationSeconds = getDurationSeconds(durationType, customSeconds);
-    updates.push('duration_type = ?', 'duration_seconds = ?', 'expires_at = ?');
-    params.push(durationType, durationSeconds, toMysqlDate(computeExpiresAt(license.startsAt || license.createdAt, durationSeconds)));
+    updates.push('duration_type = ?', 'duration_seconds = ?');
+    params.push(durationType, durationSeconds);
+    if (license.startsAt) {
+      updates.push('expires_at = ?');
+      params.push(toMysqlDate(computeExpiresAt(license.startsAt, durationSeconds)));
+    }
   }
 
   if (expiresAt) {
@@ -247,7 +249,7 @@ router.patch('/:id/unbind', async (req, res) => {
   const license = await getLicenseById(req.params.id);
   const db = getPool();
   await db.query(
-    'UPDATE license_keys SET bound_device_id = "", bound_at = NULL, updated_at = ? WHERE id = ? AND deleted_at IS NULL',
+    'UPDATE license_keys SET bound_device_id = "", updated_at = ? WHERE id = ? AND deleted_at IS NULL',
     [toMysqlDate(new Date()), req.params.id]
   );
   const updated = await getLicenseById(req.params.id);

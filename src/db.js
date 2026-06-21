@@ -57,8 +57,8 @@ export async function ensureDatabase() {
       status VARCHAR(16) NOT NULL DEFAULT 'enabled',
       duration_type VARCHAR(32) NOT NULL,
       duration_seconds BIGINT NOT NULL,
-      starts_at DATETIME NOT NULL,
-      expires_at DATETIME NOT NULL,
+      starts_at DATETIME NULL,
+      expires_at DATETIME NULL,
       bound_device_id VARCHAR(255) NOT NULL DEFAULT '',
       bound_at DATETIME NULL,
       note VARCHAR(500) NOT NULL DEFAULT '',
@@ -71,6 +71,8 @@ export async function ensureDatabase() {
       INDEX idx_license_bound_device_id (bound_device_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
+
+  await db.query('ALTER TABLE license_keys MODIFY starts_at DATETIME NULL, MODIFY expires_at DATETIME NULL');
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS license_logs (

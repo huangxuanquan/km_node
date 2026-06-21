@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import dayjs from 'dayjs';
-import { getPool, mapLicense, toMysqlDate } from '../db.js';
 import { normalizeKeyCode, publicLicense } from '../utils/license.js';
+import { activateLicenseForDevice } from '../utils/activateLicense.js';
 import { appendLog } from '../utils/log.js';
 
 const router = Router();
@@ -81,9 +81,6 @@ async function verifyLicense(req, res) {
     return res.status(400).json(buildError('BAD_REQUEST', 400, '请输入卡密和设备ID'));
   }
 
-  const db = getPool();
-  const [rows] = await db.query('SELECT * FROM license_keys WHERE key_code = ? AND deleted_at IS NULL LIMIT 1', [keyCode]);
-  const row = rows[0];
   const baseLog = {
     keyCode,
     deviceId: normalizedDeviceId,
@@ -91,24 +88,26 @@ async function verifyLicense(req, res) {
     userAgent: req.headers['user-agent'] || ''
   };
 
-  if (!row) {
+  const activation = await activateLicenseForDevice(keyCode, normalizedDeviceId);
+
+  if (activation.error === 'NOT_FOUND') {
     await appendLog({ ...baseLog, action: 'app_verify_fail', message: '卡密不存在' });
     return res.status(403).json(buildError('NOT_FOUND', 403, '卡密不存在'));
   }
 
-  const license = mapLicense(row);
+  const license = activation.license;
 
-  if (license.status === 'disabled') {
+  if (activation.error === 'DISABLED') {
     await appendLog({ ...baseLog, licenseId: license.id, action: 'app_verify_fail', message: '卡密已禁用' });
     return res.status(403).json(buildError('DISABLED', 403, '卡密已禁用'));
   }
 
-  if (license.expiresAt && dayjs().isAfter(dayjs(license.expiresAt))) {
+  if (activation.error === 'EXPIRED') {
     await appendLog({ ...baseLog, licenseId: license.id, action: 'app_verify_fail', message: '卡密已过期' });
     return res.status(403).json(buildError('EXPIRED', 403, '卡密已过期'));
   }
 
-  if (license.boundDeviceId && license.boundDeviceId !== normalizedDeviceId) {
+  if (activation.error === 'DEVICE_MISMATCH') {
     await appendLog({
       ...baseLog,
       licenseId: license.id,
@@ -116,19 +115,6 @@ async function verifyLicense(req, res) {
       message: '该卡密已绑定其他设备'
     });
     return res.status(403).json(buildError('DEVICE_MISMATCH', 403, '该卡密已绑定其他设备'));
-  }
-
-  if (!license.boundDeviceId) {
-    const now = toMysqlDate(new Date());
-    await db.query('UPDATE license_keys SET bound_device_id = ?, bound_at = ?, updated_at = ? WHERE id = ?', [
-      normalizedDeviceId,
-      now,
-      now,
-      license.id
-    ]);
-    license.boundDeviceId = normalizedDeviceId;
-    license.boundAt = new Date().toISOString();
-    license.updatedAt = license.boundAt;
   }
 
   await appendLog({
