@@ -44,6 +44,13 @@ function parseDeviceId(body) {
   return String(params.get('imei') || params.get('androidId') || params.get('android_id') || '').trim();
 }
 
+function resolveDeviceId(req) {
+  return (
+    parseDeviceId(req.body) ||
+    String(req.query?.imei || req.query?.androidId || req.query?.android_id || '').trim()
+  );
+}
+
 function encryptedResponse(res, deviceId, payload) {
   const apiTime = String(Math.floor(Date.now() / 1000));
   const userTime = String(payload.user_time || apiTime);
@@ -62,7 +69,7 @@ function encryptedResponse(res, deviceId, payload) {
 
 async function handleAlguiLogin(req, res) {
   const keyCode = normalizeKeyCode(req.params.card);
-  const deviceId = parseDeviceId(req.body);
+  const deviceId = resolveDeviceId(req);
   const requestAppId = String(req.params.requestAppId || '');
   const baseLog = {
     keyCode,
@@ -123,8 +130,16 @@ async function handleAlguiLogin(req, res) {
   }
 }
 
-router.post('/login/:timestamp/:requestAppId/:card', text({ type: '*/*', limit: '16kb' }), handleAlguiLogin);
-router.post('/apilogin/:timestamp/:requestAppId/:card', text({ type: '*/*', limit: '16kb' }), handleAlguiLogin);
+const bodyParser = text({ type: '*/*', limit: '16kb' });
+const compatPaths = [
+  '/login/:timestamp/:requestAppId/:card',
+  '/apilogin/:timestamp/:requestAppId/:card'
+];
+
+for (const path of compatPaths) {
+  router.get(path, handleAlguiLogin);
+  router.post(path, bodyParser, handleAlguiLogin);
+}
 
 export { md5, rc4Buffer };
 export default router;
