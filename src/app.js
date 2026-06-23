@@ -19,6 +19,7 @@ app.use('/api/admin', authRoutes);
 app.use('/api/admin/licenses', licenseRoutes);
 app.use('/api/app/license', appLicenseRoutes);
 app.use('/api', alguiCompatRoutes);
+app.use('/', alguiCompatRoutes);
 app.use('/api', weiyanCompatRoutes);
 
 app.use((req, res) => {

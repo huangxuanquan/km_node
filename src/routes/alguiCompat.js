@@ -60,71 +60,71 @@ function encryptedResponse(res, deviceId, payload) {
   return res.status(200).type('text/plain; charset=utf-8').send(encrypted);
 }
 
-router.post(
-  '/login/:timestamp/:requestAppId/:card',
-  text({ type: '*/*', limit: '16kb' }),
-  async (req, res, next) => {
-    const keyCode = normalizeKeyCode(req.params.card);
-    const deviceId = parseDeviceId(req.body);
-    const requestAppId = String(req.params.requestAppId || '');
-    const baseLog = {
-      keyCode,
-      deviceId,
-      ip: req.ip,
-      userAgent: req.headers['user-agent'] || ''
-    };
+async function handleAlguiLogin(req, res) {
+  const keyCode = normalizeKeyCode(req.params.card);
+  const deviceId = parseDeviceId(req.body);
+  const requestAppId = String(req.params.requestAppId || '');
+  const baseLog = {
+    keyCode,
+    deviceId,
+    ip: req.ip,
+    userAgent: req.headers['user-agent'] || ''
+  };
 
-    try {
-      if (requestAppId !== appId) {
-        await appendLog({ ...baseLog, action: 'algui_login_fail', message: `app id mismatch: ${requestAppId}` });
-        return encryptedResponse(res, deviceId, { code: '40001', msg: '应用编号错误' });
-      }
-      if (!keyCode || !deviceId) {
-        await appendLog({ ...baseLog, action: 'algui_login_fail', message: 'missing key or device' });
-        return encryptedResponse(res, deviceId, { code: '40002', msg: '请输入卡密并确认设备标识' });
-      }
+  try {
+    if (requestAppId !== appId) {
+      await appendLog({ ...baseLog, action: 'algui_login_fail', message: `app id mismatch: ${requestAppId}` });
+      return encryptedResponse(res, deviceId, { code: '40001', msg: '搴旂敤缂栧彿閿欒' });
+    }
 
-      const activation = await activateLicenseForDevice(keyCode, deviceId);
-      if (activation.error) {
-        const messages = {
-          NOT_FOUND: '卡密不存在',
-          DISABLED: '卡密已禁用',
-          EXPIRED: '卡密已到期',
-          DEVICE_MISMATCH: '卡密已绑定其他设备'
-        };
-        const message = messages[activation.error] || '卡密验证失败';
-        await appendLog({
-          ...baseLog,
-          licenseId: activation.license?.id || '',
-          action: 'algui_login_fail',
-          message: activation.error
-        });
-        return encryptedResponse(res, deviceId, { code: '40003', msg: message });
-      }
+    if (!keyCode || !deviceId) {
+      await appendLog({ ...baseLog, action: 'algui_login_fail', message: 'missing key or device' });
+      return encryptedResponse(res, deviceId, { code: '40002', msg: '璇疯緭鍏ュ崱瀵嗗苟纭璁惧鏍囪瘑' });
+    }
 
-      const license = publicLicense(activation.license);
-      const expiresAtMs = license.expiresAt ? dayjs(license.expiresAt).valueOf() : 0;
-      const vip = expiresAtMs ? Math.floor(expiresAtMs / 1000) : 4102444800;
+    const activation = await activateLicenseForDevice(keyCode, deviceId);
+    if (activation.error) {
+      const messages = {
+        NOT_FOUND: '鍗″瘑涓嶅瓨鍦?',
+        DISABLED: '鍗″瘑宸茬鐢?',
+        EXPIRED: '鍗″瘑宸插埌鏈?',
+        DEVICE_MISMATCH: '鍗″瘑宸茬粦瀹氬叾浠栬澶?'
+      };
+      const message = messages[activation.error] || '鍗″瘑楠岃瘉澶辫触';
       await appendLog({
         ...baseLog,
-        licenseId: license.id,
-        action: 'algui_login_success',
-        message: `algui login success app=${requestAppId}`
+        licenseId: activation.license?.id || '',
+        action: 'algui_login_fail',
+        message: activation.error
       });
-
-      return encryptedResponse(res, deviceId, {
-        code: '20000',
-        msg: '登录成功',
-        user_time: vip,
-        card_type: license.durationType || (license.isPermanent ? 'permanent' : 'license'),
-        vip
-      });
-    } catch (error) {
-      console.error('Algui compatibility login failed', error);
-      return encryptedResponse(res, deviceId, { code: '50000', msg: '服务器暂时不可用' });
+      return encryptedResponse(res, deviceId, { code: '40003', msg: message });
     }
+
+    const license = publicLicense(activation.license);
+    const expiresAtMs = license.expiresAt ? dayjs(license.expiresAt).valueOf() : 0;
+    const vip = expiresAtMs ? Math.floor(expiresAtMs / 1000) : 4102444800;
+    await appendLog({
+      ...baseLog,
+      licenseId: license.id,
+      action: 'algui_login_success',
+      message: `algui login success app=${requestAppId}`
+    });
+
+    return encryptedResponse(res, deviceId, {
+      code: '20000',
+      msg: '鐧诲綍鎴愬姛',
+      user_time: vip,
+      card_type: license.durationType || (license.isPermanent ? 'permanent' : 'license'),
+      vip
+    });
+  } catch (error) {
+    console.error('Algui compatibility login failed', error);
+    return encryptedResponse(res, deviceId, { code: '50000', msg: '鏈嶅姟鍣ㄦ殏鏃朵笉鍙敤' });
   }
-);
+}
+
+router.post('/login/:timestamp/:requestAppId/:card', text({ type: '*/*', limit: '16kb' }), handleAlguiLogin);
+router.post('/apilogin/:timestamp/:requestAppId/:card', text({ type: '*/*', limit: '16kb' }), handleAlguiLogin);
 
 export { md5, rc4Buffer };
 export default router;
