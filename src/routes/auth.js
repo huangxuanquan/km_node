@@ -2,8 +2,12 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { getPool } from '../db.js';
 import { requireAdmin, signAdminToken } from '../middleware/auth.js';
+import { wrapAsyncHandlers } from '../utils/asyncHandler.js';
 
 const router = Router();
+
+// Express 4 不捕获 async 异常：数据库抖动(ECONNRESET)会变成 unhandledRejection 直接杀进程
+wrapAsyncHandlers(router);
 
 router.post('/login', async (req, res) => {
   const { username, password } = req.body || {};

@@ -2,9 +2,13 @@ import dayjs from 'dayjs';
 import { getPool, mapLicense, toMysqlDate } from '../db.js';
 import { computeExpiresAt } from './license.js';
 
-export async function activateLicenseForDevice(keyCode, deviceId) {
+export async function activateLicenseForDevice(keyCode, deviceId, options = {}) {
   const db = getPool();
   const conn = await db.getConnection();
+
+  // 客户端可指定自己只接受某一类型的卡密（PC 抖音辅助传 douyin）
+  // 必须在绑定设备之前校验，否则会被错误类型的卡密占用设备位
+  const expectedCategory = String(options.category || '').trim();
 
   try {
     await conn.beginTransaction();
@@ -20,6 +24,11 @@ export async function activateLicenseForDevice(keyCode, deviceId) {
     }
 
     const license = mapLicense(rows[0]);
+
+    if (expectedCategory && String(license.category || '') !== expectedCategory) {
+      await conn.rollback();
+      return { error: 'CATEGORY_MISMATCH', license };
+    }
 
     if (license.status === 'disabled') {
       await conn.rollback();
