@@ -10,8 +10,12 @@ import {
   publicLicense
 } from '../utils/license.js';
 import { appendLog } from '../utils/log.js';
+import { wrapAsyncHandlers } from '../utils/asyncHandler.js';
 
 const router = Router();
+
+// Express 4 不会捕获 async 处理器抛出的异常，统一包一层交给 error middleware
+wrapAsyncHandlers(router);
 
 router.use(requireAdmin);
 
@@ -30,6 +34,9 @@ router.get('/', async (req, res) => {
   const offset = (pageNumber - 1) * size;
   const where = [];
   const params = {};
+
+  // 本路由只管理「通用」卡密（category 为空），PC 卡密管理的抖音/微信数据完全隔离
+  where.push("category = ''");
 
   if (includeDeleted !== 'true') {
     where.push('deleted_at IS NULL');
@@ -74,7 +81,7 @@ router.get('/', async (req, res) => {
 });
 
 router.get('/logs', async (req, res) => {
-  const { keyword = '', page = '1', pageSize = '20' } = req.query;
+  const { keyword = '', category = '', page = '1', pageSize = '20' } = req.query;
   const db = getPool();
   const pageNumber = Math.max(Number(page) || 1, 1);
   const size = Math.min(Math.max(Number(pageSize) || 20, 1), 100);
@@ -82,16 +89,33 @@ router.get('/logs', async (req, res) => {
   const where = [];
   const params = {};
   const normalizedKeyword = String(keyword).trim();
+  const normalizedCategory = String(category).trim();
 
   if (normalizedKeyword) {
-    where.push('(key_code LIKE :keyword OR device_id LIKE :keyword OR message LIKE :keyword)');
+    where.push('(l.key_code LIKE :keyword OR l.device_id LIKE :keyword OR l.message LIKE :keyword)');
     params.keyword = `%${normalizedKeyword}%`;
   }
 
+  // 按卡密类型筛选：common = 归属原卡密管理（category 为空）
+  if (normalizedCategory) {
+    if (normalizedCategory === 'common') {
+      where.push("COALESCE(k.category, kc.category, '') = ''");
+    } else {
+      where.push('COALESCE(k.category, kc.category, \'\') = :category');
+      params.category = normalizedCategory;
+    }
+  }
+
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const [countRows] = await db.query(`SELECT COUNT(*) AS total FROM license_logs ${whereSql}`, params);
+  const fromSql = `
+    FROM license_logs l
+    LEFT JOIN license_keys k ON k.id = l.license_id
+    LEFT JOIN license_keys kc ON kc.key_code = l.key_code`;
+
+  const [countRows] = await db.query(`SELECT COUNT(*) AS total ${fromSql} ${whereSql}`, params);
   const [rows] = await db.query(
-    `SELECT * FROM license_logs ${whereSql} ORDER BY created_at DESC LIMIT :size OFFSET :offset`,
+    `SELECT l.*, COALESCE(k.category, kc.category, '') AS category ${fromSql} ${whereSql}
+     ORDER BY l.created_at DESC LIMIT :size OFFSET :offset`,
     { ...params, size, offset }
   );
 
@@ -139,8 +163,8 @@ router.post('/', async (req, res) => {
       const id = nanoid();
       await conn.query(
         `INSERT INTO license_keys
-          (id, key_code, status, duration_type, duration_seconds, starts_at, expires_at, bound_device_id, bound_at, note, deleted_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, NULL, NULL, '', NULL, ?, NULL, ?, ?)`,
+          (id, key_code, status, duration_type, duration_seconds, starts_at, expires_at, bound_device_id, bound_at, note, category, deleted_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, NULL, NULL, '', NULL, ?, '', NULL, ?, ?)`,
         [
           id,
           code,
@@ -274,7 +298,10 @@ router.delete('/:id', async (req, res) => {
 
 async function getLicenseById(id) {
   const db = getPool();
-  const [rows] = await db.query('SELECT * FROM license_keys WHERE id = ? AND deleted_at IS NULL LIMIT 1', [id]);
+  const [rows] = await db.query(
+    "SELECT * FROM license_keys WHERE id = ? AND deleted_at IS NULL AND category = '' LIMIT 1",
+    [id]
+  );
   if (rows.length === 0) {
     const err = new Error('卡密不存在');
     err.status = 404;

@@ -62,17 +62,30 @@ export async function ensureDatabase() {
       bound_device_id VARCHAR(255) NOT NULL DEFAULT '',
       bound_at DATETIME NULL,
       note VARCHAR(500) NOT NULL DEFAULT '',
+      category VARCHAR(20) NOT NULL DEFAULT '',
       deleted_at DATETIME NULL,
       created_at DATETIME NOT NULL,
       updated_at DATETIME NOT NULL,
       INDEX idx_license_key_code (key_code),
       INDEX idx_license_status (status),
       INDEX idx_license_deleted_at (deleted_at),
-      INDEX idx_license_bound_device_id (bound_device_id)
+      INDEX idx_license_bound_device_id (bound_device_id),
+      INDEX idx_license_category (category)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
   `);
 
   await db.query('ALTER TABLE license_keys MODIFY starts_at DATETIME NULL, MODIFY expires_at DATETIME NULL');
+
+  // 兼容老库：补 category 字段（PC 卡密管理按类型隔离数据用）
+  const [categoryColumn] = await db.query(
+    `SELECT COLUMN_NAME FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'license_keys' AND COLUMN_NAME = 'category' LIMIT 1`,
+    [dbConfig.database]
+  );
+  if (categoryColumn.length === 0) {
+    await db.query("ALTER TABLE license_keys ADD COLUMN category VARCHAR(20) NOT NULL DEFAULT '' AFTER note");
+    await db.query('ALTER TABLE license_keys ADD INDEX idx_license_category (category)');
+  }
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS license_logs (
@@ -154,6 +167,7 @@ export function mapLicense(row) {
     boundDeviceId: row.bound_device_id || '',
     boundAt: fromMysqlDate(row.bound_at),
     note: row.note || '',
+    category: row.category || '',
     deletedAt: fromMysqlDate(row.deleted_at),
     createdAt: fromMysqlDate(row.created_at),
     updatedAt: fromMysqlDate(row.updated_at)
@@ -166,6 +180,7 @@ export function mapLog(row) {
     licenseId: row.license_id || '',
     keyCode: row.key_code || '',
     deviceId: row.device_id || '',
+    category: row.category || '',
     action: row.action,
     ip: row.ip || '',
     userAgent: row.user_agent || '',

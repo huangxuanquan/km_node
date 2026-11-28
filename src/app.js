@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import authRoutes from './routes/auth.js';
 import licenseRoutes from './routes/licenses.js';
+import pcLicenseRoutes from './routes/pcLicenses.js';
 import appLicenseRoutes from './routes/appLicense.js';
 import weiyanCompatRoutes from './routes/weiyanCompat.js';
 import alguiCompatRoutes from './routes/alguiCompat.js';
@@ -17,6 +18,7 @@ app.get('/api/health', (req, res) => {
 
 app.use('/api/admin', authRoutes);
 app.use('/api/admin/licenses', licenseRoutes);
+app.use('/api/admin/pc-licenses', pcLicenseRoutes);
 app.use('/api/app/license', appLicenseRoutes);
 app.use('/api', alguiCompatRoutes);
 app.use('/', alguiCompatRoutes);
