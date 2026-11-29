@@ -1,0 +1,11 @@
+node_modules
+.git
+data
+patched_apk
+*.log
+srv.err.log
+srv.out.log
+server.log
+window_analyze.xml
+_dbprobe.mjs
+.vercel

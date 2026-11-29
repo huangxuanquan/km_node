@@ -1,6 +1,10 @@
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcryptjs';
 
+// Serverless（Vercel）环境下实例会频繁冷启动，连接池必须开小，否则很快打满 MySQL 的 max_connections
+// 注意：非 Vercel 环境（线上 43.136.51.102 / 本地）沿用原来的连接池参数，行为完全不变
+const isServerless = Boolean(process.env.VERCEL);
+
 const dbConfig = {
   host: process.env.DB_HOST || '127.0.0.1',
   port: Number(process.env.DB_PORT || 3306),
@@ -8,9 +12,10 @@ const dbConfig = {
   password: process.env.DB_PASSWORD || '123456',
   database: process.env.DB_NAME || 'km_admin',
   waitForConnections: true,
-  connectionLimit: 10,
+  connectionLimit: Number(process.env.DB_POOL_LIMIT || (isServerless ? 2 : 10)),
   namedPlaceholders: true,
-  charset: 'utf8mb4'
+  charset: 'utf8mb4',
+  ...(isServerless ? { maxIdle: 2, idleTimeout: 10000, connectTimeout: 15000 } : {})
 };
 
 let pool;

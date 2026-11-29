@@ -4,3 +4,12 @@ data/
 server.log
 server.err.log
 .DS_Store
+
+# 环境变量绝不入库（数据库密码 / JWT 密钥）
+.env
+.env.*
+!.env.example
+!.env.online.example
+
+# Vercel
+.vercel
