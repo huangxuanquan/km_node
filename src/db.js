@@ -5,6 +5,11 @@ import bcrypt from 'bcryptjs';
 // 注意：非 Vercel 环境（线上 43.136.51.102 / 本地）沿用原来的连接池参数，行为完全不变
 const isServerless = Boolean(process.env.VERCEL);
 
+// 云数据库（TiDB Cloud / PlanetScale 等）通常强制 TLS：设置 DB_SSL=1 开启。
+// 自建 MySQL（43.136.51.102）不设这个变量，行为与原来完全一致。
+const dbSslRaw = String(process.env.DB_SSL || '').toLowerCase();
+const useSSL = dbSslRaw === '1' || dbSslRaw === 'true';
+
 const dbConfig = {
   host: process.env.DB_HOST || '127.0.0.1',
   port: Number(process.env.DB_PORT || 3306),
@@ -15,7 +20,8 @@ const dbConfig = {
   connectionLimit: Number(process.env.DB_POOL_LIMIT || (isServerless ? 2 : 10)),
   namedPlaceholders: true,
   charset: 'utf8mb4',
-  ...(isServerless ? { maxIdle: 2, idleTimeout: 10000, connectTimeout: 15000 } : {})
+  ...(isServerless ? { maxIdle: 2, idleTimeout: 10000, connectTimeout: 15000 } : {}),
+  ...(useSSL ? { ssl: { minVersion: 'TLSv1.2' } } : {})
 };
 
 let pool;
@@ -33,7 +39,8 @@ export async function ensureDatabase() {
     port: dbConfig.port,
     user: dbConfig.user,
     password: dbConfig.password,
-    charset: 'utf8mb4'
+    charset: 'utf8mb4',
+    ...(useSSL ? { ssl: { minVersion: 'TLSv1.2' } } : {})
   });
 
   await bootstrap.query(
